@@ -19,28 +19,25 @@ export default class ZabbixExtension extends Extension {
         this._indicator = new ZabbixIndicator(this);
         Main.panel.addToStatusArea(this.uuid, this._indicator, 1, 'right');
 
+        const triggerRefresh = () => {
+            this._baselineCount = null;
+            this.refresh();
+        };
+
         this._settingsSignals.push(
             this.settings.connect('changed::refresh-interval', () => this._resetTimer()),
-            this.settings.connect('changed::min-severity', () => {
-                this._baselineCount = null;
-                this.refresh();
-            }),
-            this.settings.connect('changed::only-unacknowledged', () => {
-                this._baselineCount = null;
-                this.refresh();
-            }),
-            this.settings.connect('changed::zabbix-url', () => {
-                this._baselineCount = null;
-                this.refresh();
-            }),
-            this.settings.connect('changed::api-token', () => {
-                this._baselineCount = null;
-                this.refresh();
-            }),
+            this.settings.connect('changed::min-severity', triggerRefresh),
+            this.settings.connect('changed::only-unacknowledged', triggerRefresh),
+            this.settings.connect('changed::zabbix-url', triggerRefresh),
+            this.settings.connect('changed::api-token', triggerRefresh),
+            this.settings.connect('changed::host-group-ids', triggerRefresh),
             this.settings.connect('changed::show-count', () => {
-                if (this._lastProblems && this._indicator) {
+                if (this._lastProblems && this._indicator)
                     this._indicator.updateStatus(this._lastProblems);
-                }
+            }),
+            this.settings.connect('changed::show-tags', () => {
+                if (this._lastProblems && this._indicator)
+                    this._indicator.updateStatus(this._lastProblems);
             })
         );
 
@@ -64,30 +61,37 @@ export default class ZabbixExtension extends Extension {
     async refresh() {
         if (!this.settings || !this._client) return;
 
-        if (this._cancellable) {
+        if (this._cancellable)
             this._cancellable.cancel();
-        }
         this._cancellable = new Gio.Cancellable();
 
         const url = this.settings.get_string('zabbix-url');
         const token = this.settings.get_string('api-token');
         const minSeverity = this.settings.get_int('min-severity');
         const onlyUnacknowledged = this.settings.get_boolean('only-unacknowledged');
+        const hostGroupIdsStr = this.settings.get_string('host-group-ids');
 
         if (!url) {
             this._indicator?.updateStatus([], new Error('Zabbix URL is not configured in settings'));
             return;
         }
 
+        const hostGroupIds = hostGroupIdsStr
+            ? hostGroupIdsStr.split(',').map(s => s.trim()).filter(Boolean)
+            : null;
+
         try {
+            const version = await this._client.getVersion(url, this._cancellable);
+            if (!this.settings) return;
+            this._indicator?.setVersion(version);
+
             const problems = await this._client.getProblems(
                 url,
                 token,
-                { minSeverity, onlyUnacknowledged },
+                { minSeverity, onlyUnacknowledged, hostGroupIds },
                 this._cancellable
             );
-            if (!this.settings)
-                return;
+            if (!this.settings) return;
 
             this._lastProblems = problems;
             this._indicator?.updateStatus(problems);
@@ -99,13 +103,11 @@ export default class ZabbixExtension extends Extension {
                 this._checkAndNotify(count, problems);
             }
         } catch (e) {
-            if (e.matches && e.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED)) {
+            if (e.matches && e.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED))
                 return;
-            }
-            if (!this.settings)
-                return;
+            if (!this.settings) return;
 
-            console.error(e);
+            console.error(`[ZabbixMonitor] ${e.message}`);
             this._indicator?.updateStatus([], e);
         }
     }
@@ -119,9 +121,8 @@ export default class ZabbixExtension extends Extension {
         const cooldownSec = Math.max(10, this.settings.get_int('notification-cooldown') || 60);
         const now = Date.now();
 
-        if (now - this._lastNotificationTime < cooldownSec * 1000) {
+        if (now - this._lastNotificationTime < cooldownSec * 1000)
             return;
-        }
 
         const oldCount = this._baselineCount;
 
@@ -133,13 +134,13 @@ export default class ZabbixExtension extends Extension {
 
             Main.notify(
                 `Zabbix: Problem Count Increased (+${diff})`,
-                `Alert count increased: ${oldCount} ➔ ${newCount}${probDesc}`
+                `Alert count increased: ${oldCount} → ${newCount}${probDesc}`
             );
         } else if (newCount < oldCount) {
             const diff = oldCount - newCount;
             const msg = newCount === 0
-                ? `All active problems resolved (${oldCount} ➔ 0)`
-                : `Alert count decreased: ${oldCount} ➔ ${newCount}`;
+                ? `All active problems resolved (${oldCount} → 0)`
+                : `Alert count decreased: ${oldCount} → ${newCount}`;
 
             Main.notify(
                 `Zabbix: Problem Count Decreased (-${diff})`,
@@ -163,9 +164,8 @@ export default class ZabbixExtension extends Extension {
         }
 
         if (this.settings) {
-            for (const id of this._settingsSignals) {
+            for (const id of this._settingsSignals)
                 this.settings.disconnect(id);
-            }
             this._settingsSignals = [];
             this.settings = null;
         }

@@ -14,11 +14,30 @@ function formatTime(epochSeconds) {
     return date ? date.format('%H:%M') : '';
 }
 
+function formatDuration(epochSeconds) {
+    if (!epochSeconds) return '';
+    const now = GLib.DateTime.new_now_local();
+    const then = GLib.DateTime.new_from_unix_local(epochSeconds);
+    if (!now || !then) return '';
+
+    const diffSec = Math.floor(now.to_unix() - then.to_unix());
+    if (diffSec < 0) return '';
+
+    const days = Math.floor(diffSec / 86400);
+    const hours = Math.floor((diffSec % 86400) / 3600);
+    const minutes = Math.floor((diffSec % 3600) / 60);
+
+    if (days > 0) return `${days}d ${hours}h`;
+    if (hours > 0) return `${hours}h ${minutes}m`;
+    return `${minutes}m`;
+}
+
 export const ZabbixIndicator = GObject.registerClass(
 class ZabbixIndicator extends PanelMenu.Button {
     _init(extension) {
         super._init(0.0, 'Zabbix Monitor');
         this._extension = extension;
+        this._currentSevClass = null;
 
         const box = new St.BoxLayout({
             style_class: 'panel-status-indicators-box zabbix-panel-box',
@@ -39,7 +58,6 @@ class ZabbixIndicator extends PanelMenu.Button {
         box.add_child(this._countLabel);
 
         this.add_child(box);
-
         this._buildMenu();
     }
 
@@ -50,31 +68,50 @@ class ZabbixIndicator extends PanelMenu.Button {
         });
         this.menu.addMenuItem(this._headerItem);
 
+        this._versionItem = new PopupMenu.PopupMenuItem('', {
+            reactive: false,
+            style_class: 'zabbix-version-item',
+        });
+        this._versionItem.visible = false;
+        this.menu.addMenuItem(this._versionItem);
+
         this._problemsSection = new PopupMenu.PopupMenuSection();
         this.menu.addMenuItem(this._problemsSection);
 
         this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
 
         const refreshItem = new PopupMenu.PopupImageMenuItem('Refresh now', 'view-refresh-symbolic');
-        refreshItem.connect('activate', () => {
-            this._extension.refresh();
-        });
+        refreshItem.connect('activate', () => this._extension.refresh());
         this.menu.addMenuItem(refreshItem);
 
         const openWebItem = new PopupMenu.PopupImageMenuItem('Open Zabbix Web', 'web-browser-symbolic');
         openWebItem.connect('activate', () => {
             const url = this._extension.settings.get_string('zabbix-url')?.trim();
-            if (url) {
-                Gio.AppInfo.launch_default_for_uri_async(url, null, null, null);
-            }
+            if (url) Gio.AppInfo.launch_default_for_uri_async(url, null, null, null);
         });
         this.menu.addMenuItem(openWebItem);
 
         const settingsItem = new PopupMenu.PopupImageMenuItem('Settings', 'emblem-system-symbolic');
-        settingsItem.connect('activate', () => {
-            this._extension.openPreferences();
-        });
+        settingsItem.connect('activate', () => this._extension.openPreferences());
         this.menu.addMenuItem(settingsItem);
+    }
+
+    setVersion(versionStr) {
+        if (versionStr) {
+            this._versionItem.label.set_text(`Zabbix API v${versionStr}`);
+            this._versionItem.visible = true;
+        } else {
+            this._versionItem.visible = false;
+        }
+    }
+
+    _setSeverityClass(className) {
+        if (this._currentSevClass === className) return;
+        if (this._currentSevClass)
+            this._icon.remove_style_class_name(this._currentSevClass);
+        if (className)
+            this._icon.add_style_class_name(className);
+        this._currentSevClass = className;
     }
 
     updateStatus(problems, error = null) {
@@ -82,11 +119,7 @@ class ZabbixIndicator extends PanelMenu.Button {
 
         if (error) {
             this._icon.icon_name = 'dialog-warning-symbolic';
-            this._icon.remove_style_class_name('zabbix-icon-ok');
-            for (let i = 0; i <= 5; i++) {
-                this._icon.remove_style_class_name(`zabbix-icon-sev-${i}`);
-            }
-            this._icon.add_style_class_name('zabbix-icon-error');
+            this._setSeverityClass('zabbix-icon-error');
             this._countLabel.set_text('!');
             this._headerItem.label.set_text(`Error: ${error.message}`);
 
@@ -98,11 +131,6 @@ class ZabbixIndicator extends PanelMenu.Button {
             return;
         }
 
-        this._icon.remove_style_class_name('zabbix-icon-error');
-        for (let i = 0; i <= 5; i++) {
-            this._icon.remove_style_class_name(`zabbix-icon-sev-${i}`);
-        }
-
         const showCount = this._extension.settings.get_boolean('show-count');
         const count = problems.length;
 
@@ -112,7 +140,7 @@ class ZabbixIndicator extends PanelMenu.Button {
 
         if (count === 0) {
             this._icon.icon_name = 'emblem-ok-symbolic';
-            this._icon.add_style_class_name('zabbix-icon-ok');
+            this._setSeverityClass('zabbix-icon-ok');
             this._countLabel.set_text(showCount ? '0' : '');
 
             const okItem = new PopupMenu.PopupMenuItem('No active problems', {
@@ -130,18 +158,20 @@ class ZabbixIndicator extends PanelMenu.Button {
         }
 
         this._icon.icon_name = 'dialog-warning-symbolic';
-        this._icon.remove_style_class_name('zabbix-icon-ok');
-        this._icon.add_style_class_name(`zabbix-icon-sev-${maxSev}`);
+        this._setSeverityClass(`zabbix-icon-sev-${maxSev}`);
         this._countLabel.set_text(showCount ? `${count}` : '');
 
         const baseUrl = this._extension.settings.get_string('zabbix-url')?.trim().replace(/\/+$/, '');
-        const maxDisplay = 20;
+        const showTags = this._extension.settings.get_boolean('show-tags');
+        const maxDisplay = 25;
         const displayList = problems.slice(0, maxDisplay);
 
         for (const prob of displayList) {
             const sevNum = parseInt(prob.severity, 10) || 0;
             const sevName = SEVERITIES[sevNum] || SEVERITIES[0];
-            const timeStr = formatTime(parseInt(prob.clock, 10));
+            const clock = parseInt(prob.clock, 10);
+            const duration = formatDuration(clock);
+            const timeStr = formatTime(clock);
 
             const item = new PopupMenu.PopupBaseMenuItem({
                 activate: true,
@@ -183,33 +213,57 @@ class ZabbixIndicator extends PanelMenu.Button {
             });
 
             if (prob.hostname) {
-                const hostLabel = new St.Label({
+                metaBox.add_child(new St.Label({
                     text: prob.hostname,
                     style_class: 'zabbix-host-label',
-                });
-                metaBox.add_child(hostLabel);
-
-                const dotLabel = new St.Label({
+                }));
+                metaBox.add_child(new St.Label({
                     text: ' • ',
                     style_class: 'zabbix-dot-label',
-                });
-                metaBox.add_child(dotLabel);
+                }));
             }
 
-            const ackStr = prob.acknowledged === '1' ? 'Acknowledged' : '';
-            const metaTime = [timeStr, ackStr].filter(Boolean).join(' • ');
-            const timeLabel = new St.Label({
-                text: metaTime,
+            const metaParts = [timeStr];
+            if (duration) metaParts.push(duration);
+            if (prob.acknowledged === '1') metaParts.push('Ack');
+
+            metaBox.add_child(new St.Label({
+                text: metaParts.join(' • '),
                 style_class: 'zabbix-time-label',
-            });
-            metaBox.add_child(timeLabel);
+            }));
+
             contentBox.add_child(metaBox);
+
+            if (showTags && prob.tags && prob.tags.length > 0) {
+                const tagBox = new St.BoxLayout({
+                    style_class: 'zabbix-tag-box',
+                });
+                const maxTags = 3;
+                const visibleTags = prob.tags.slice(0, maxTags);
+                for (const tag of visibleTags) {
+                    const text = tag.value ? `${tag.tag}: ${tag.value}` : tag.tag;
+                    tagBox.add_child(new St.Label({
+                        text,
+                        style_class: 'zabbix-tag',
+                    }));
+                }
+                if (prob.tags.length > maxTags) {
+                    tagBox.add_child(new St.Label({
+                        text: `+${prob.tags.length - maxTags}`,
+                        style_class: 'zabbix-tag zabbix-tag-more',
+                    }));
+                }
+                contentBox.add_child(tagBox);
+            }
 
             item.add_child(contentBox);
 
             item.connect('activate', () => {
                 if (baseUrl) {
-                    const targetUrl = `${baseUrl}/zabbix.php?action=problem.view&filter_name=${encodeURIComponent(prob.name)}`;
+                    const eventId = prob.eventid || '';
+                    const targetUrl = eventId
+                        ? `${baseUrl}/tr_events.php?triggerid=${prob.objectid}&eventid=${eventId}`
+                        : `${baseUrl}/zabbix.php?action=problem.view`;
                     Gio.AppInfo.launch_default_for_uri_async(targetUrl, null, null, null);
                 }
             });
@@ -223,9 +277,8 @@ class ZabbixIndicator extends PanelMenu.Button {
                 style_class: 'zabbix-more-item',
             });
             moreItem.connect('activate', () => {
-                if (baseUrl) {
+                if (baseUrl)
                     Gio.AppInfo.launch_default_for_uri_async(`${baseUrl}/zabbix.php?action=problem.view`, null, null, null);
-                }
             });
             this._problemsSection.addMenuItem(moreItem);
         }

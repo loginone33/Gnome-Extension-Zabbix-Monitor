@@ -79,8 +79,33 @@
     padding-bottom: 4px;
 }
 
+.zabbix-version-item {
+    font-size: 0.78em;
+    opacity: 0.5;
+    padding-top: 0;
+    padding-bottom: 6px;
+}
+
 .zabbix-more-item {
     font-style: italic;
     font-size: 0.85em;
     opacity: 0.8;
+}
+
+.zabbix-tag-box {
+    margin-top: 3px;
+    spacing: 4px;
+}
+
+.zabbix-tag {
+    font-size: 0.72em;
+    padding: 1px 5px;
+    border-radius: 3px;
+    background-color: rgba(255, 255, 255, 0.1);
+    color: rgba(255, 255, 255, 0.7);
+}
+
+.zabbix-tag-more {
+    font-style: italic;
+    opacity: 0.6;
 }
