@@ -14,20 +14,15 @@ export default class ZabbixPreferences extends ExtensionPreferences {
         });
         window.add(page);
 
-        const connGroup = new Adw.PreferencesGroup({
-            title: 'Connection',
-        });
+        // --- Connection group ---
+        const connGroup = new Adw.PreferencesGroup({ title: 'Connection' });
         page.add(connGroup);
 
-        const urlRow = new Adw.EntryRow({
-            title: 'Server URL',
-        });
+        const urlRow = new Adw.EntryRow({ title: 'Server URL' });
         settings.bind('zabbix-url', urlRow, 'text', Gio.SettingsBindFlags.DEFAULT);
         connGroup.add(urlRow);
 
-        const tokenRow = new Adw.PasswordEntryRow({
-            title: 'API Token',
-        });
+        const tokenRow = new Adw.PasswordEntryRow({ title: 'API Token' });
         settings.bind('api-token', tokenRow, 'text', Gio.SettingsBindFlags.DEFAULT);
         connGroup.add(tokenRow);
 
@@ -43,20 +38,15 @@ export default class ZabbixPreferences extends ExtensionPreferences {
         testRow.add_suffix(testButton);
         connGroup.add(testRow);
 
-        const monitorGroup = new Adw.PreferencesGroup({
-            title: 'Monitoring',
-        });
+        // --- Monitoring group ---
+        const monitorGroup = new Adw.PreferencesGroup({ title: 'Monitoring' });
         page.add(monitorGroup);
 
-        const refreshAdjustment = new Gtk.Adjustment({
-            lower: 10,
-            upper: 3600,
-            step_increment: 5,
-            page_increment: 30,
-        });
         const refreshRow = new Adw.SpinRow({
             title: 'Refresh interval (seconds)',
-            adjustment: refreshAdjustment,
+            adjustment: new Gtk.Adjustment({
+                lower: 10, upper: 3600, step_increment: 5, page_increment: 30,
+            }),
         });
         settings.bind('refresh-interval', refreshRow, 'value', Gio.SettingsBindFlags.DEFAULT);
         monitorGroup.add(refreshRow);
@@ -76,43 +66,59 @@ export default class ZabbixPreferences extends ExtensionPreferences {
         settings.bind('min-severity', severityRow, 'selected', Gio.SettingsBindFlags.DEFAULT);
         monitorGroup.add(severityRow);
 
-        const unackRow = new Adw.SwitchRow({
-            title: 'Only unacknowledged',
-        });
+        const unackRow = new Adw.SwitchRow({ title: 'Only unacknowledged' });
         settings.bind('only-unacknowledged', unackRow, 'active', Gio.SettingsBindFlags.DEFAULT);
         monitorGroup.add(unackRow);
 
-        const countRow = new Adw.SwitchRow({
-            title: 'Show count in panel',
+        // --- Host group filter ---
+        const hostGroupRow = new Adw.EntryRow({
+            title: 'Host group IDs (comma-separated)',
         });
-        settings.bind('show-count', countRow, 'active', Gio.SettingsBindFlags.DEFAULT);
-        monitorGroup.add(countRow);
+        settings.bind('host-group-ids', hostGroupRow, 'text', Gio.SettingsBindFlags.DEFAULT);
+        monitorGroup.add(hostGroupRow);
 
-        const notifGroup = new Adw.PreferencesGroup({
-            title: 'Notifications',
+        const fetchGroupsRow = new Adw.ActionRow({
+            title: 'Available host groups',
+            subtitle: 'Fetch group list from server',
         });
+        const fetchGroupsButton = new Gtk.Button({
+            label: 'Fetch',
+            valign: Gtk.Align.CENTER,
+        });
+        fetchGroupsRow.add_suffix(fetchGroupsButton);
+        monitorGroup.add(fetchGroupsRow);
+
+        // --- Display group ---
+        const displayGroup = new Adw.PreferencesGroup({ title: 'Display' });
+        page.add(displayGroup);
+
+        const countRow = new Adw.SwitchRow({ title: 'Show count in panel' });
+        settings.bind('show-count', countRow, 'active', Gio.SettingsBindFlags.DEFAULT);
+        displayGroup.add(countRow);
+
+        const tagsRow = new Adw.SwitchRow({ title: 'Show tags on problems' });
+        settings.bind('show-tags', tagsRow, 'active', Gio.SettingsBindFlags.DEFAULT);
+        displayGroup.add(tagsRow);
+
+        // --- Notifications group ---
+        const notifGroup = new Adw.PreferencesGroup({ title: 'Notifications' });
         page.add(notifGroup);
 
-        const notifSwitch = new Adw.SwitchRow({
-            title: 'Enable notifications',
-        });
+        const notifSwitch = new Adw.SwitchRow({ title: 'Enable notifications' });
         settings.bind('enable-notifications', notifSwitch, 'active', Gio.SettingsBindFlags.DEFAULT);
         notifGroup.add(notifSwitch);
 
-        const cooldownAdjustment = new Gtk.Adjustment({
-            lower: 10,
-            upper: 3600,
-            step_increment: 10,
-            page_increment: 60,
-        });
         const cooldownRow = new Adw.SpinRow({
             title: 'Notification cooldown (seconds)',
             subtitle: 'Rate limit notifications',
-            adjustment: cooldownAdjustment,
+            adjustment: new Gtk.Adjustment({
+                lower: 10, upper: 3600, step_increment: 10, page_increment: 60,
+            }),
         });
         settings.bind('notification-cooldown', cooldownRow, 'value', Gio.SettingsBindFlags.DEFAULT);
         notifGroup.add(cooldownRow);
 
+        // --- Test connection handler ---
         testButton.connect('clicked', async () => {
             testButton.set_sensitive(false);
             testRow.set_subtitle('Connecting to Zabbix server...');
@@ -125,7 +131,7 @@ export default class ZabbixPreferences extends ExtensionPreferences {
             try {
                 const version = await client.getVersion(url, cancellable);
                 if (token) {
-                    await client.getProblems(url, token, {limit: 1}, cancellable);
+                    await client.getProblems(url, token, { limit: 1 }, cancellable);
                     testRow.set_subtitle(`Connected! Zabbix API v${version} (Token valid)`);
                 } else {
                     testRow.set_subtitle(`Connected! Zabbix API v${version} (No API token)`);
@@ -134,6 +140,32 @@ export default class ZabbixPreferences extends ExtensionPreferences {
                 testRow.set_subtitle(`Error: ${err.message}`);
             } finally {
                 testButton.set_sensitive(true);
+                client.destroy();
+            }
+        });
+
+        // --- Fetch host groups handler ---
+        fetchGroupsButton.connect('clicked', async () => {
+            fetchGroupsButton.set_sensitive(false);
+            fetchGroupsRow.set_subtitle('Fetching...');
+
+            const client = new ZabbixClient();
+            const cancellable = new Gio.Cancellable();
+            const url = settings.get_string('zabbix-url');
+            const token = settings.get_string('api-token');
+
+            try {
+                const groups = await client.getHostGroups(url, token, cancellable);
+                if (Array.isArray(groups) && groups.length > 0) {
+                    const list = groups.map(g => `${g.groupid}: ${g.name}`).join('\n');
+                    fetchGroupsRow.set_subtitle(list);
+                } else {
+                    fetchGroupsRow.set_subtitle('No host groups found');
+                }
+            } catch (err) {
+                fetchGroupsRow.set_subtitle(`Error: ${err.message}`);
+            } finally {
+                fetchGroupsButton.set_sensitive(true);
                 client.destroy();
             }
         });

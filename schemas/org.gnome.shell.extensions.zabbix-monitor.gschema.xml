@@ -28,10 +28,20 @@
       <summary>Only unacknowledged problems</summary>
       <description>Filter out acknowledged problems from the alert list.</description>
     </key>
+    <key name="host-group-ids" type="s">
+      <default>''</default>
+      <summary>Host group IDs filter</summary>
+      <description>Comma-separated list of host group IDs to filter problems. Leave empty for all groups.</description>
+    </key>
     <key name="show-count" type="b">
       <default>true</default>
       <summary>Show problem count in panel</summary>
       <description>Display the number of active problems next to the panel icon.</description>
+    </key>
+    <key name="show-tags" type="b">
+      <default>false</default>
+      <summary>Show tags on problems</summary>
+      <description>Display Zabbix tags under each problem in the dropdown menu.</description>
     </key>
     <key name="enable-notifications" type="b">
       <default>true</default>
